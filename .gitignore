@@ -28,10 +28,19 @@ dist-ssr
 .env.*
 !.env.example
 
+# AWS Amplify Gen 2 generated artifacts
+.amplify/
+amplify_outputs.json
+amplifyconfiguration.json
+
 # AWS credentials
 .aws/
 *.pem
 *.key
+*.p12
+*.pfx
+*.credentials
 
 # Secret files
 secrets/
+*.secret

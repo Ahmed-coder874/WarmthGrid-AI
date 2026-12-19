@@ -17,8 +17,8 @@ export function DataStateGate({
   mode,
   onRestoreNormal,
   skeletonVariant = 'cards',
-  emptyTitle = 'No demonstration records displayed',
-  emptyDescription = 'The UI state preview is currently set to Empty State. Switch back to Normal Demo View to inspect sample records.',
+  emptyTitle = 'No records available',
+  emptyDescription = 'No operational records are currently available for your account.',
   children,
 }: DataStateGateProps) {
   if (mode === 'loading') {
@@ -32,7 +32,7 @@ export function DataStateGate({
       <EmptyState
         title={emptyTitle}
         description={emptyDescription}
-        actionLabel="Return to Demo Data"
+        actionLabel="Retry"
         onAction={onRestoreNormal}
       />
     )

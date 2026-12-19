@@ -20,9 +20,11 @@ export function DemoNoticeBanner({
         <span className="inline-flex items-center gap-2">
           <Info className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
           <span>
-            <strong>Milestone 1 Demo Mode:</strong> All figures and actions use local
-            in-browser demonstration data. Database, auth, AWS &amp; live AI are not
-            connected yet.
+            <strong>Hybrid preview:</strong> Sample records and workflows are local
+            demonstration data. Sign-in, collection centre records, and donation
+            registration, shelter operations, allocation recommendations,
+            volunteer and delivery operations, and role-scoped summaries have separate
+            AWS-backed panels. Sample previews and trend charts remain local demos.
           </span>
         </span>
         {onReset ? (
@@ -55,9 +57,11 @@ export function DemoNoticeBanner({
             Milestone 1 Frontend Foundation — Sample Demonstration Data
           </p>
           <p className="mt-0.5 text-xs leading-relaxed text-amber-800">
-            Interactive workflows update local browser memory for demonstration.
-            Authentication, persistent databases, AWS infrastructure, and live AI
-            models are scheduled for subsequent milestones.
+            Sample inventory previews, heuristic allocation previews, sample
+            dispatch/delivery workflows, and trend charts use local demonstration
+            data. Separate panels read authorized AWS records and call the existing
+            shelter, allocation, donation, and delivery operations. Live AI is not
+            connected.
           </p>
         </div>
       </div>

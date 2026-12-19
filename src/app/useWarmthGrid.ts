@@ -36,6 +36,7 @@ export interface NewShelterRequestInput {
 }
 
 export interface WarmthGridContextValue {
+  // Demo data
   centres: CollectionCentre[]
   donations: DonationBatch[]
   shelters: Shelter[]
@@ -44,14 +45,26 @@ export interface WarmthGridContextValue {
   deliveries: DeliveryTask[]
   activities: ActivityEvent[]
   recommendations: AllocationRecommendation[]
+
+  // Operational AWS data
+  operationalCentres: CollectionCentre[]
+  operationalCentresLoading: boolean
+  operationalCentresError: string | null
+
+  // Application state
   dataViewMode: DataViewMode
   setDataViewMode: (mode: DataViewMode) => void
+
+  // Demo operations
   addDonation: (input: NewDonationInput) => void
   addShelterRequest: (input: NewShelterRequestInput) => void
   approveRecommendation: (recId: string) => void
   dismissRecommendation: (recId: string) => void
   restoreDismissedRecommendations: () => void
-  assignVolunteerToDelivery: (deliveryId: string, volunteerId: string) => boolean
+  assignVolunteerToDelivery: (
+    deliveryId: string,
+    volunteerId: string,
+  ) => boolean
   completeDelivery: (deliveryId: string) => void
   resetDemoState: () => void
 }
@@ -62,8 +75,12 @@ export const WarmthGridContext = createContext<WarmthGridContextValue | null>(
 
 export function useWarmthGrid(): WarmthGridContextValue {
   const ctx = useContext(WarmthGridContext)
+
   if (!ctx) {
-    throw new Error('useWarmthGrid must be used within a WarmthGridProvider')
+    throw new Error(
+      'useWarmthGrid must be used within a WarmthGridProvider',
+    )
   }
+
   return ctx
 }

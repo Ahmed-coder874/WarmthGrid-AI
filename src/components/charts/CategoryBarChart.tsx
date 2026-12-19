@@ -27,7 +27,7 @@ export function CategoryBarChart({
   return (
     <div className="space-y-3.5">
       {items.map((item) => {
-        const widthPct = Math.max(4, Math.round((item.value / maxVal) * 100))
+        const widthPct = item.value > 0 ? Math.max(4, Math.round((item.value / maxVal) * 100)) : 0
         const tone = item.tone ?? 'forest'
 
         return (

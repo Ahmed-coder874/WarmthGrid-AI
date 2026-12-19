@@ -2,24 +2,32 @@ import {
   Building2,
   MapPin,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   ThermometerSnowflake,
   User,
 } from 'lucide-react'
-import { useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { useWarmthGrid } from '../app/useWarmthGrid'
+import { useAuth } from '../app/useAuth'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
-import { DataStateGate } from '../components/ui/DataStateGate'
 import { EmptyState } from '../components/ui/EmptyState'
+import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { Modal } from '../components/ui/Modal'
 import { ProgressBar } from '../components/ui/ProgressBar'
-import { ITEM_CATEGORIES } from '../data/demoData'
-import type { ItemCategory, UrgencyLevel } from '../types/domain'
+import { ITEM_CATEGORIES } from '../data/categories'
+import {
+  editOperationalShelterRequest,
+  listAuthorizedShelterRequests,
+  listAuthorizedShelters,
+  submitOperationalShelterRequest,
+} from '../lib/api'
+import { toUserFacingError } from '../lib/apiErrors'
+import type { ItemCategory, Shelter, ShelterRequest, UrgencyLevel } from '../types/domain'
 import {
   parsePositiveInteger,
   urgencyLabelMap,
@@ -34,20 +42,74 @@ const URGENCY_BADGE: Record<UrgencyLevel, 'danger' | 'amber' | 'teal' | 'forest'
 }
 
 export function SheltersPage() {
-  const {
-    shelters,
-    requests,
-    addShelterRequest,
-    dataViewMode,
-    setDataViewMode,
-  } = useWarmthGrid()
+  const { user } = useAuth()
+  const isAdmin = user?.groups.includes('Admins') ?? false
+  const roleKey = user?.groups.slice().sort().join(',') ?? ''
+  const requestSequence = useRef(0)
+  const [shelters, setShelters] = useState<Shelter[]>([])
+  const [requests, setRequests] = useState<ShelterRequest[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  const refreshOperational = useCallback(async () => {
+    const sequence = ++requestSequence.current
+    setLoading(true)
+    setError(null)
+    setShelters([])
+    setRequests([])
+    try {
+      const [shelterRows, requestRows] = await Promise.all([
+        listAuthorizedShelters(),
+        listAuthorizedShelterRequests(),
+      ])
+      if (sequence !== requestSequence.current) return
+      setShelters(
+        shelterRows.map((item) => ({
+          id: item.id,
+          name: item.name,
+          district: item.district,
+          address: item.address,
+          currentOccupancy: item.currentOccupancy,
+          bedCapacity: item.bedCapacity,
+          overnightTempC: item.overnightTempC,
+          contactName: item.contactName,
+          verifiedPartner: item.verifiedPartner,
+        })),
+      )
+      setRequests(
+        requestRows.map((item) => ({
+          id: item.id,
+          shelterId: item.shelterId,
+          category: item.category as ItemCategory,
+          quantityRequested: item.quantityRequested,
+          quantityFulfilled: item.quantityFulfilled,
+          urgency: item.urgency,
+          neededBy: item.neededBy,
+          notes: item.notes,
+          createdAt: item.createdAtLabel,
+        })),
+      )
+    } catch (loadError) {
+      if (sequence !== requestSequence.current) return
+      setError(toUserFacingError(loadError, 'Unable to load authorized shelter data.'))
+    } finally {
+      if (sequence === requestSequence.current) setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    // Starts authorized AWS reads; state updates resolve after completion.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void refreshOperational()
+    return () => { requestSequence.current += 1 }
+  }, [refreshOperational, roleKey, user?.id])
 
   const [urgencyFilter, setUrgencyFilter] = useState<'all' | UrgencyLevel>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const [editingRequest, setEditingRequest] = useState<ShelterRequest | null>(null)
 
-  // Request registration form state
-  const [shelterId, setShelterId] = useState(shelters[0]?.id ?? 'shl-hope')
+  const [shelterId, setShelterId] = useState('')
   const [category, setCategory] = useState<ItemCategory>('Thermal Blankets')
   const [quantityRequested, setQuantityRequested] = useState('40')
   const [urgency, setUrgency] = useState<'critical' | 'high' | 'moderate'>('high')
@@ -55,6 +117,11 @@ export function SheltersPage() {
   const [notes, setNotes] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [successNotice, setSuccessNotice] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+
+  const selectedShelterId = shelters.some((shelter) => shelter.id === shelterId)
+    ? shelterId
+    : shelters[0]?.id ?? ''
 
   const shelterMap = useMemo(
     () => new Map(shelters.map((s) => [s.id, s])),
@@ -80,7 +147,7 @@ export function SheltersPage() {
       .sort((a, b) => urgencyRank(a.urgency) - urgencyRank(b.urgency))
   }, [requests, urgencyFilter, searchQuery, shelterMap])
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     const qtyCheck = parsePositiveInteger(quantityRequested, 1000)
     if (qtyCheck.error !== null) {
@@ -92,24 +159,50 @@ export function SheltersPage() {
       setFormError('Please provide a target needed-by timeframe.')
       return
     }
+    if (!selectedShelterId && !editingRequest) {
+      setFormError('No authorized shelter is available for this request.')
+      return
+    }
 
-    addShelterRequest({
-      shelterId,
-      category,
-      quantityRequested: qty,
-      urgency,
-      neededBy,
-      notes,
-    })
-
-    const shelterName = shelterMap.get(shelterId)?.name ?? 'Shelter'
+    setIsSubmitting(true)
     setFormError(null)
-    setSuccessNotice(
-      `Submitted ${urgency} request for ${qty} ${category} at ${shelterName} (Milestone 1 demo state).`,
-    )
+    try {
+      if (editingRequest) {
+        await editOperationalShelterRequest({
+          requestId: editingRequest.id,
+          category,
+          quantityRequested: qty,
+          urgency,
+          neededBy: neededBy.trim(),
+          notes: notes.trim(),
+        })
+      } else {
+        await submitOperationalShelterRequest({
+          shelterId: selectedShelterId,
+          category,
+          quantityRequested: qty,
+          urgency,
+          neededBy: neededBy.trim(),
+          notes: notes.trim(),
+        })
+      }
+      await refreshOperational()
+    } catch (submitError) {
+      setFormError(
+        toUserFacingError(submitError, 'Shelter request could not be submitted.'),
+      )
+      return
+    } finally {
+      setIsSubmitting(false)
+    }
+
+    const shelterName = shelterMap.get(editingRequest?.shelterId ?? selectedShelterId)?.name ?? 'Shelter'
+    setFormError(null)
+    setSuccessNotice(`AWS confirmed the ${urgency} request for ${qty} ${category} at ${shelterName}.`)
     setQuantityRequested('40')
     setNeededBy('Tonight, 21:00')
     setNotes('')
+    setEditingRequest(null)
     setIsModalOpen(false)
   }
 
@@ -117,18 +210,28 @@ export function SheltersPage() {
     <div className="space-y-6">
       <PageHeader
         title="Shelters & Resource Requests"
-        description="Directory of partner warming shelters, bed occupancy, cold-weather exposure indicators, and prioritized winter supply requests."
+        description="Authorized partner warming shelters, bed occupancy, cold-weather indicators, and prioritized winter supply requests from AWS."
+        badgeLabel="AWS Live Data"
+        badgeTone="forest"
         actions={
-          <Button
-            variant="primary"
-            onClick={() => {
-              setFormError(null)
-              setIsModalOpen(true)
-            }}
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Register Request (Demo)
-          </Button>
+          <>
+            <Button variant="outline" onClick={() => void refreshOperational()} disabled={loading}>
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              Refresh
+            </Button>
+            <Button
+              variant="primary"
+              disabled={loading || !shelters.length || Boolean(error)}
+              onClick={() => {
+                setFormError(null)
+                setEditingRequest(null)
+                setIsModalOpen(true)
+              }}
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Submit Request
+            </Button>
+          </>
         }
       />
 
@@ -148,218 +251,257 @@ export function SheltersPage() {
         </div>
       ) : null}
 
-      <DataStateGate
-        mode={dataViewMode}
-        onRestoreNormal={() => setDataViewMode('normal')}
-        skeletonVariant="cards"
-      >
-        {/* Shelter Directory */}
-        <section aria-label="Shelter directory">
-          <h2 className="mb-3 text-base font-semibold text-ink">
-            Partner Shelter Directory
-          </h2>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {shelters.map((shelter) => {
-              const openCount = requests.filter(
-                (r) => r.shelterId === shelter.id && r.urgency !== 'fulfilled',
-              ).length
-              return (
-                <Card key={shelter.id} hover className="p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-forest-50 text-forest-700">
-                        <Building2 className="h-4 w-4" aria-hidden="true" />
+      {loading ? (
+        <LoadingSkeleton variant="cards" rows={3} />
+      ) : error ? (
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">
+          <p className="font-semibold">Could not load authorized shelter data</p>
+          <p className="mt-1 text-xs">{error}</p>
+          <Button variant="outline" size="sm" className="mt-3" onClick={() => void refreshOperational()}>
+            Retry
+          </Button>
+        </div>
+      ) : (
+        <>
+          {/* Shelter Directory */}
+          <section aria-label="Shelter directory">
+            <h2 className="mb-3 text-base font-semibold text-ink">
+              Authorized Shelter Directory
+            </h2>
+            {shelters.length === 0 ? (
+              <EmptyState
+                icon={<Building2 className="h-6 w-6" />}
+                title="No authorized shelters available"
+                description="No partner shelters are currently assigned to your Cognito account in AWS. An administrator must configure shelter records and assign coordinators."
+              />
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {shelters.map((shelter) => {
+                  const openCount = requests.filter(
+                    (r) => r.shelterId === shelter.id && r.urgency !== 'fulfilled',
+                  ).length
+                  return (
+                    <Card key={shelter.id} hover className="p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-forest-50 text-forest-700">
+                            <Building2 className="h-4 w-4" aria-hidden="true" />
+                          </div>
+                          <div>
+                            <h3 className="text-sm font-semibold text-ink">
+                              {shelter.name}
+                            </h3>
+                            <p className="text-xs text-ink-subtle">
+                              {shelter.district}
+                            </p>
+                          </div>
+                        </div>
+                        <Badge tone={shelter.overnightTempC <= -5 ? 'amber' : 'teal'}>
+                          <ThermometerSnowflake className="h-3 w-3" aria-hidden="true" />
+                          {shelter.overnightTempC}°C
+                        </Badge>
                       </div>
-                      <div>
-                        <h3 className="text-sm font-semibold text-ink">
-                          {shelter.name}
-                        </h3>
-                        <p className="text-xs text-ink-subtle">
-                          {shelter.district}
+
+                      <div className="mt-3 space-y-1 text-xs text-ink-muted">
+                        <p className="flex items-center gap-1.5">
+                          <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          {shelter.address}
+                        </p>
+                        <p className="flex items-center gap-1.5">
+                          <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          Coordinator: {shelter.contactName}
                         </p>
                       </div>
-                    </div>
-                    <Badge tone={shelter.overnightTempC <= -5 ? 'amber' : 'teal'}>
-                      <ThermometerSnowflake className="h-3 w-3" aria-hidden="true" />
-                      {shelter.overnightTempC}°C
-                    </Badge>
-                  </div>
 
-                  <div className="mt-3 space-y-1 text-xs text-ink-muted">
-                    <p className="flex items-center gap-1.5">
-                      <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      {shelter.address}
-                    </p>
-                    <p className="flex items-center gap-1.5">
-                      <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      Coordinator: {shelter.contactName}
-                    </p>
-                  </div>
-
-                  <div className="mt-4">
-                    <ProgressBar
-                      value={shelter.currentOccupancy}
-                      max={shelter.bedCapacity}
-                      tone={
-                        shelter.currentOccupancy / shelter.bedCapacity >= 0.9
-                          ? 'amber'
-                          : 'forest'
-                      }
-                      label={`Beds: ${shelter.currentOccupancy}/${shelter.bedCapacity}`}
-                      showPercent
-                    />
-                  </div>
-
-                  <div className="mt-3 flex items-center justify-between border-t border-border-warm/70 pt-2.5 text-xs">
-                    <span className="inline-flex items-center gap-1 font-medium text-forest-700">
-                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                      Verified NGO Partner
-                    </span>
-                    <span className="font-semibold text-ink">
-                      {openCount} open {openCount === 1 ? 'need' : 'needs'}
-                    </span>
-                  </div>
-                </Card>
-              )
-            })}
-          </div>
-        </section>
-
-        {/* Request Filters */}
-        <Card className="p-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div
-              role="group"
-              aria-label="Filter requests by urgency"
-              className="flex flex-wrap gap-2"
-            >
-              {(
-                [
-                  { value: 'all', label: 'All Requests' },
-                  { value: 'critical', label: 'Critical' },
-                  { value: 'high', label: 'High Priority' },
-                  { value: 'moderate', label: 'Moderate' },
-                  { value: 'fulfilled', label: 'Fulfilled' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.value}
-                  type="button"
-                  onClick={() => setUrgencyFilter(tab.value)}
-                  aria-pressed={urgencyFilter === tab.value}
-                  className={`rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-                    urgencyFilter === tab.value
-                      ? 'bg-forest-700 text-white'
-                      : 'bg-surface-muted text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <label className="relative sm:w-64">
-              <span className="sr-only">Search shelter requests</span>
-              <Search
-                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-subtle"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search shelter or item..."
-                className="h-9 w-full rounded-xl border border-border-warm bg-canvas pr-3 pl-9 text-sm text-ink placeholder:text-ink-subtle focus:border-forest-600 focus:outline-none"
-              />
-            </label>
-          </div>
-        </Card>
-
-        {/* Requirements List */}
-        {filteredRequests.length === 0 ? (
-          <EmptyState
-            title="No shelter requests match those filters"
-            description="Try clearing your urgency filter or search query to inspect all demonstration shelter requests."
-            actionLabel="Show All Requests"
-            onAction={() => {
-              setUrgencyFilter('all')
-              setSearchQuery('')
-            }}
-          />
-        ) : (
-          <div className="grid gap-4 md:grid-cols-2">
-            {filteredRequests.map((req) => {
-              const shelter = shelterMap.get(req.shelterId)
-              const remaining = Math.max(
-                0,
-                req.quantityRequested - req.quantityFulfilled,
-              )
-              return (
-                <Card key={req.id} className="flex flex-col justify-between p-5">
-                  <div>
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <h3 className="text-base font-semibold text-ink">
-                          {req.category}
-                        </h3>
-                        <p className="mt-0.5 text-xs text-ink-muted">
-                          {shelter?.name} · {shelter?.district}
-                        </p>
-                      </div>
-                      <Badge tone={URGENCY_BADGE[req.urgency]} dot>
-                        {urgencyLabelMap[req.urgency]}
-                      </Badge>
-                    </div>
-
-                    <p className="mt-3 text-sm text-ink-muted">{req.notes}</p>
-
-                    <div className="mt-4">
-                      <ProgressBar
-                        value={req.quantityFulfilled}
-                        max={req.quantityRequested}
-                        tone={
-                          req.urgency === 'fulfilled'
-                            ? 'forest'
-                            : req.urgency === 'critical'
+                      <div className="mt-4">
+                        <ProgressBar
+                          value={shelter.currentOccupancy}
+                          max={shelter.bedCapacity}
+                          tone={
+                            shelter.currentOccupancy / Math.max(1, shelter.bedCapacity) >= 0.9
                               ? 'amber'
-                              : 'teal'
-                        }
-                        label={`${req.quantityFulfilled} of ${req.quantityRequested} units allocated`}
-                        showPercent
-                      />
-                    </div>
-                  </div>
+                              : 'forest'
+                          }
+                          label={`Beds: ${shelter.currentOccupancy}/${shelter.bedCapacity}`}
+                          showPercent
+                        />
+                      </div>
 
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border-warm/80 pt-3 text-xs">
-                    <span className="text-ink-subtle">
-                      Target: <strong className="text-ink">{req.neededBy}</strong>{' '}
-                      · Remaining: <strong className="text-ink">{remaining}</strong>
-                    </span>
-                    {req.urgency !== 'fulfilled' ? (
-                      <Link to="/allocation">
-                        <Button variant="outline" size="sm">
-                          Open Smart Allocation
-                        </Button>
-                      </Link>
-                    ) : (
-                      <span className="font-medium text-forest-700">
-                        Fulfilled in demo
+                      <div className="mt-3 flex items-center justify-between border-t border-border-warm/70 pt-2.5 text-xs">
+                        <span className="inline-flex items-center gap-1 font-medium text-forest-700">
+                          <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                          {shelter.verifiedPartner ? 'Verified Partner' : 'Partner Shelter'}
+                        </span>
+                        <span className="font-semibold text-ink">
+                          {openCount} open {openCount === 1 ? 'need' : 'needs'}
+                        </span>
+                      </div>
+                    </Card>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Request Filters */}
+          <Card className="p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div
+                role="group"
+                aria-label="Filter requests by urgency"
+                className="flex flex-wrap gap-2"
+              >
+                {(
+                  [
+                    { value: 'all', label: 'All Requests' },
+                    { value: 'critical', label: 'Critical' },
+                    { value: 'high', label: 'High Priority' },
+                    { value: 'moderate', label: 'Moderate' },
+                    { value: 'fulfilled', label: 'Fulfilled' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.value}
+                    type="button"
+                    onClick={() => setUrgencyFilter(tab.value)}
+                    aria-pressed={urgencyFilter === tab.value}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-medium transition ${
+                      urgencyFilter === tab.value
+                        ? 'bg-forest-700 text-white'
+                        : 'bg-surface-muted text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <label className="relative sm:w-64">
+                <span className="sr-only">Search shelter requests</span>
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-subtle"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search shelter or item..."
+                  className="h-9 w-full rounded-xl border border-border-warm bg-canvas pr-3 pl-9 text-sm text-ink placeholder:text-ink-subtle focus:border-forest-600 focus:outline-none"
+                />
+              </label>
+            </div>
+          </Card>
+
+          {/* Requirements List */}
+          {requests.length === 0 ? (
+            <EmptyState
+              icon={<Building2 className="h-6 w-6" />}
+              title="No shelter requests yet"
+              description="Submitted winter supply requests for authorized shelters will appear here."
+            />
+          ) : filteredRequests.length === 0 ? (
+            <EmptyState
+              title="No shelter requests match those filters"
+              description="Try clearing your urgency filter or search query to inspect all authorized shelter requests."
+              actionLabel="Show All Requests"
+              onAction={() => {
+                setUrgencyFilter('all')
+                setSearchQuery('')
+              }}
+            />
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {filteredRequests.map((req) => {
+                const shelter = shelterMap.get(req.shelterId)
+                const remaining = Math.max(0, req.quantityRequested - req.quantityFulfilled)
+                return (
+                  <Card key={req.id} className="flex flex-col justify-between p-5">
+                    <div>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-base font-semibold text-ink">{req.category}</h3>
+                          <p className="mt-0.5 text-xs text-ink-muted">
+                            {shelter?.name ?? 'Authorized Shelter'} · {shelter?.district ?? ''}
+                          </p>
+                        </div>
+                        <Badge tone={URGENCY_BADGE[req.urgency]} dot>
+                          {urgencyLabelMap[req.urgency]}
+                        </Badge>
+                      </div>
+
+                      <p className="mt-3 text-sm text-ink-muted">{req.notes}</p>
+
+                      <div className="mt-4">
+                        <ProgressBar
+                          value={req.quantityFulfilled}
+                          max={req.quantityRequested}
+                          tone={
+                            req.urgency === 'fulfilled'
+                              ? 'forest'
+                              : req.urgency === 'critical'
+                                ? 'amber'
+                                : 'teal'
+                          }
+                          label={`${req.quantityFulfilled} of ${req.quantityRequested} units allocated`}
+                          showPercent
+                        />
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border-warm/80 pt-3 text-xs">
+                      <span className="text-ink-subtle">
+                        Target: <strong className="text-ink">{req.neededBy}</strong>{' '}
+                        · Remaining: <strong className="text-ink">{remaining}</strong>
                       </span>
-                    )}
-                  </div>
-                </Card>
-              )
-            })}
-          </div>
-        )}
-      </DataStateGate>
+                      {req.urgency !== 'fulfilled' ? (
+                        <div className="flex gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setEditingRequest(req)
+                              setShelterId(req.shelterId)
+                              setCategory(req.category)
+                              setQuantityRequested(String(req.quantityRequested))
+                              setUrgency(req.urgency as 'critical' | 'high' | 'moderate')
+                              setNeededBy(req.neededBy)
+                              setNotes(req.notes)
+                              setFormError(null)
+                              setIsModalOpen(true)
+                            }}
+                          >
+                            Edit Request
+                          </Button>
+                          {isAdmin ? (
+                            <Link to="/allocation">
+                              <Button variant="outline" size="sm">Open Allocation</Button>
+                            </Link>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <span className="font-medium text-forest-700">
+                          Request fulfilled
+                        </span>
+                      )}
+                    </div>
+                  </Card>
+                )
+              })}
+            </div>
+          )}
+        </>
+      )}
 
       {/* Register Shelter Request Modal */}
       <Modal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        title="Register Shelter Resource Request (Demo)"
-        subtitle="Adds a prioritized shelter request to local browser state. Shelter auth & backend APIs are planned for Milestone 2+."
+        onClose={() => {
+          setIsModalOpen(false)
+          setEditingRequest(null)
+        }}
+        title={editingRequest ? 'Edit Shelter Resource Request' : 'Submit Shelter Resource Request'}
+        subtitle="Submits through the shelter operations Lambda using your authorized AWS account."
       >
         <form noValidate onSubmit={handleSubmit} className="space-y-4">
           {formError ? (
@@ -374,9 +516,10 @@ export function SheltersPage() {
           <label className="block text-xs font-medium text-ink">
             Partner Shelter
             <select
-              value={shelterId}
+              value={selectedShelterId}
+              disabled={Boolean(editingRequest)}
               onChange={(e) => setShelterId(e.target.value)}
-              className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm text-ink focus:border-forest-600 focus:outline-none"
+              className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm text-ink focus:border-forest-600 focus:outline-none disabled:opacity-60"
             >
               {shelters.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -407,9 +550,7 @@ export function SheltersPage() {
               <select
                 value={urgency}
                 onChange={(e) =>
-                  setUrgency(
-                    e.target.value as 'critical' | 'high' | 'moderate',
-                  )
+                  setUrgency(e.target.value as 'critical' | 'high' | 'moderate')
                 }
                 className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm text-ink focus:border-forest-600 focus:outline-none"
               >
@@ -459,11 +600,17 @@ export function SheltersPage() {
           </label>
 
           <div className="flex items-center justify-end gap-2.5 border-t border-border-warm pt-4">
-            <Button variant="ghost" onClick={() => setIsModalOpen(false)}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setIsModalOpen(false)
+                setEditingRequest(null)
+              }}
+            >
               Cancel
             </Button>
-            <Button type="submit" variant="primary">
-              Submit Demo Request
+            <Button type="submit" variant="primary" disabled={!shelters.length || isSubmitting}>
+              {isSubmitting ? 'Saving to AWS…' : editingRequest ? 'Save Request Changes' : 'Submit Request'}
             </Button>
           </div>
         </form>

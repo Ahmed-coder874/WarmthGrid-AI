@@ -1,9 +1,19 @@
 import { ArrowLeft, Compass } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { useAuth } from '../app/useAuth'
+import { getDefaultRouteForGroups } from '../lib/authRedirect'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 
 export function NotFoundPage() {
+  const { user } = useAuth()
+  const destination = user ? getDefaultRouteForGroups(user.groups) : '/login'
+  const label = user
+    ? destination === '/admin'
+      ? 'Admin Dashboard'
+      : 'Operations Dashboard'
+    : 'Sign In'
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas px-4">
       <Card className="max-w-md p-8 text-center">
@@ -12,8 +22,8 @@ export function NotFoundPage() {
         </div>
         <h1 className="mt-4 text-2xl font-bold text-ink">Page not found</h1>
         <p className="mt-2 text-sm text-ink-muted">
-          That WarmthGrid AI route does not exist in Milestone 1. Return to the
-          landing page or operations dashboard.
+          That WarmthGrid AI route does not exist. Return to the landing page or{' '}
+          {user ? 'your dashboard.' : 'sign in.'}
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link to="/">
@@ -22,8 +32,8 @@ export function NotFoundPage() {
               Landing Page
             </Button>
           </Link>
-          <Link to="/dashboard">
-            <Button variant="primary">Operations Dashboard</Button>
+          <Link to={destination}>
+            <Button variant="primary">{label}</Button>
           </Link>
         </div>
       </Card>

@@ -1,12 +1,16 @@
-import { RouterProvider } from 'react-router-dom'
+﻿import { RouterProvider } from 'react-router-dom'
+import { AuthProvider } from './app/AuthContext'
 import { WarmthGridProvider } from './app/WarmthGridContext'
 import { appRouter } from './app/router'
+import { RoleApplicationsProvider } from './app/RoleApplicationsContext'
 
 export function App() {
   return (
-    <WarmthGridProvider>
-      <RouterProvider router={appRouter} />
-    </WarmthGridProvider>
+    <AuthProvider>
+      <WarmthGridProvider>
+        <RoleApplicationsProvider><RouterProvider router={appRouter} /></RoleApplicationsProvider>
+      </WarmthGridProvider>
+    </AuthProvider>
   )
 }
 

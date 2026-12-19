@@ -11,7 +11,7 @@ export function LoadingSkeleton({
     return (
       <div
         aria-busy="true"
-        aria-label="Loading demonstration records"
+        aria-label="Loading records"
         className="space-y-3 rounded-2xl border border-border-warm bg-surface p-5"
       >
         <div className="h-5 w-48 animate-pulse rounded-md bg-surface-muted" />
@@ -32,7 +32,7 @@ export function LoadingSkeleton({
   return (
     <div
       aria-busy="true"
-      aria-label="Loading demonstration cards"
+      aria-label="Loading cards"
       className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
     >
       {Array.from({ length: rows }).map((_, idx) => (

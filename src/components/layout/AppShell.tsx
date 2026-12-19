@@ -1,15 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Menu, X } from 'lucide-react'
 import { Outlet } from 'react-router-dom'
-import { useWarmthGrid } from '../../app/useWarmthGrid'
-import { DemoNoticeBanner } from '../ui/DemoNoticeBanner'
-import { StatePreviewToolbar } from '../ui/StatePreviewToolbar'
+import { NotificationBell } from '../notifications/NotificationBell'
 import { BrandMark } from './BrandMark'
+import { ProfileDropdown } from './ProfileDropdown'
 import { SidebarNav } from './SidebarNav'
 
 export function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false)
-  const { dataViewMode, setDataViewMode, resetDemoState } = useWarmthGrid()
 
   useEffect(() => {
     if (!mobileOpen) return
@@ -75,21 +73,18 @@ export function AppShell() {
                 <BrandMark compact />
               </div>
               <span className="hidden text-xs font-medium text-ink-subtle lg:inline">
-                Winter Relief Coordination Workspace · Local Browser Preview
+                Winter Relief Coordination Platform
               </span>
             </div>
 
             <div className="flex items-center gap-2.5">
-              <StatePreviewToolbar
-                mode={dataViewMode}
-                onChange={setDataViewMode}
-              />
+              <NotificationBell />
+              <ProfileDropdown />
             </div>
           </div>
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-          <DemoNoticeBanner compact onReset={resetDemoState} />
           <div className="animate-fade-up">
             <Outlet />
           </div>

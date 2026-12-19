@@ -8,8 +8,8 @@ interface ErrorStateProps {
 }
 
 export function ErrorState({
-  title = 'Unable to load coordination view',
-  message = 'A simulated Milestone 1 state preview error is active. No backend API request was sent — click retry to return to demonstration data.',
+  title = 'Unable to load operational data',
+  message = 'The backend request did not complete. Please check your connection and try again.',
   onRetry,
 }: ErrorStateProps) {
   return (
@@ -30,7 +30,7 @@ export function ErrorState({
           className="mt-5 border-rose-300 bg-white text-rose-900 hover:bg-rose-100"
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-          Retry &amp; Restore Demo View
+          Retry
         </Button>
       ) : null}
     </div>
