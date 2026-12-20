@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import {
   confirmResetPassword,
+  confirmSignIn,
   confirmSignUp,
   fetchAuthSession,
   getCurrentUser,
@@ -18,6 +19,11 @@ import {
   isTokenExpired,
   isUserAlreadyAuthenticatedError,
 } from '../lib/authRedirect'
+import {
+  mapSignInStepToChallenge,
+  normalizeE164Phone,
+  type PendingSignInChallenge,
+} from '../lib/mfaAuth'
 import { AuthContext, type AuthUser, type SignInResult } from './auth-context'
 
 function extractAuthUser(
@@ -29,6 +35,9 @@ function extractAuthUser(
   const emailVerifiedClaim = payload.email_verified
   const emailVerified =
     emailVerifiedClaim === true || emailVerifiedClaim === 'true'
+  const phoneVerifiedClaim = payload.phone_number_verified
+  const phoneNumberVerified =
+    phoneVerifiedClaim === true || phoneVerifiedClaim === 'true'
   const groups = Array.isArray(groupsValue) ? groupsValue.map(String) : []
   const issuedAt = payload.iat
   const expiresAt = payload.exp
@@ -40,6 +49,10 @@ function extractAuthUser(
     username: currentUser.username,
     name: typeof payload.name === 'string' ? payload.name : undefined,
     emailVerified: emailVerifiedClaim === undefined ? undefined : emailVerified,
+    phoneNumber:
+      typeof payload.phone_number === 'string' ? payload.phone_number : undefined,
+    phoneNumberVerified:
+      phoneVerifiedClaim === undefined ? undefined : phoneNumberVerified,
     sessionIssuedAt: typeof issuedAt === 'number' ? issuedAt : undefined,
     sessionExpiresAt: typeof expiresAt === 'number' ? expiresAt : undefined,
   }
@@ -49,7 +62,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [loading, setLoading] = useState(true)
   const [sessionNotice, setSessionNotice] = useState<string | null>(null)
+  const [pendingChallenge, setPendingChallenge] =
+    useState<PendingSignInChallenge | null>(null)
+  const [canResendChallenge, setCanResendChallenge] = useState(false)
   const sessionVersion = useRef(0)
+
+  // Held strictly in memory only during an active MFA challenge so standard Cognito
+  // resend (re-initiating signIn) works without ever writing credentials to storage.
+  const pendingCredentialsRef = useRef<{
+    username: string
+    password: string
+  } | null>(null)
+
+  const clearPendingChallengeState = useCallback(() => {
+    pendingCredentialsRef.current = null
+    setPendingChallenge(null)
+    setCanResendChallenge(false)
+  }, [])
 
   const clearStaleCognitoSession = useCallback(async (showExpiredNotice: boolean) => {
     try {
@@ -57,11 +86,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignore remote sign-out failures while clearing broken local state.
     }
+    clearPendingChallengeState()
     setUser(null)
     if (showExpiredNotice) {
       setSessionNotice('Your previous session expired or is no longer valid. Please sign in again.')
     }
-  }, [])
+  }, [clearPendingChallengeState])
 
   const refreshSession = useCallback(async (): Promise<AuthUser | null> => {
     const version = ++sessionVersion.current
@@ -119,6 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!active) return
       if (payload.event === 'signedOut') {
         sessionVersion.current += 1
+        clearPendingChallengeState()
         setUser(null)
         setLoading(false)
       } else if (payload.event === 'tokenRefresh_failure') {
@@ -141,15 +172,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const cleanup = () => {
       active = false
+      pendingCredentialsRef.current = null
       unsubscribeHub()
       window.removeEventListener('storage', handleStorage)
     }
     return cleanup
-  }, [refreshSession, clearStaleCognitoSession])
+  }, [refreshSession, clearStaleCognitoSession, clearPendingChallengeState])
 
   const clearSessionNotice = useCallback(() => {
     setSessionNotice(null)
   }, [])
+
+  const finalizeSignedInSession = useCallback(async (): Promise<AuthUser> => {
+    clearPendingChallengeState()
+    sessionStorage.removeItem('warmthgrid_registration_email')
+    const hydrated = await refreshSession()
+    if (!hydrated) {
+      throw new Error(
+        'Sign-in succeeded in Cognito, but the session tokens could not be loaded. Please try again.',
+      )
+    }
+    return hydrated
+  }, [clearPendingChallengeState, refreshSession])
 
   const signInUser = async (
     email: string,
@@ -157,6 +201,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   ): Promise<SignInResult> => {
     const normalizedEmail = email.trim().toLowerCase()
     setSessionNotice(null)
+    clearPendingChallengeState()
 
     try {
       const result = await signIn({
@@ -165,32 +210,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
 
       if (!result.isSignedIn) {
-        throw new Error(
-          `Additional sign-in step required: ${result.nextStep.signInStep}`,
+        const challenge = mapSignInStepToChallenge(
+          result.nextStep,
+          normalizedEmail,
         )
+        if (
+          challenge.step === 'CONFIRM_SIGN_UP' ||
+          challenge.step === 'RESET_PASSWORD'
+        ) {
+          clearPendingChallengeState()
+          return { status: 'CHALLENGE_REQUIRED', challenge }
+        }
+        pendingCredentialsRef.current = { username: normalizedEmail, password }
+        setPendingChallenge(challenge)
+        setCanResendChallenge(true)
+        return { status: 'CHALLENGE_REQUIRED', challenge }
       }
 
-      sessionStorage.removeItem('warmthgrid_registration_email')
-      const hydrated = await refreshSession()
-      if (!hydrated) {
-        throw new Error(
-          'Sign-in succeeded in Cognito, but the session tokens could not be loaded. Please try again.',
-        )
-      }
-      return { user: hydrated, alreadySignedIn: false }
+      const hydrated = await finalizeSignedInSession()
+      return { status: 'SIGNED_IN', user: hydrated, alreadySignedIn: false }
     } catch (err) {
       if (isUserAlreadyAuthenticatedError(err)) {
         const existing = await refreshSession()
         if (existing) {
           if (existing.email.toLowerCase() === normalizedEmail) {
-            return { user: existing, alreadySignedIn: true }
+            return { status: 'SIGNED_IN', user: existing, alreadySignedIn: true }
           }
           throw new Error(
             `Another account (${existing.email || 'current user'}) is already signed in. Sign out first to switch accounts.`,
             { cause: err },
           )
         }
-        // Stale local session could not be restored; clear it and ask user to retry cleanly.
         await clearStaleCognitoSession(false)
         throw new Error(
           'A stale session was detected and cleared. Please submit the form again to sign in.',
@@ -201,19 +251,82 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const confirmSignInChallenge = async (
+    challengeResponse: string,
+  ): Promise<SignInResult> => {
+    const fallbackEmail = pendingCredentialsRef.current?.username
+    const result = await confirmSignIn({
+      challengeResponse: challengeResponse.trim(),
+    })
+
+    if (!result.isSignedIn) {
+      const challenge = mapSignInStepToChallenge(result.nextStep, fallbackEmail)
+      setPendingChallenge(challenge)
+      setCanResendChallenge(pendingCredentialsRef.current !== null)
+      return { status: 'CHALLENGE_REQUIRED', challenge }
+    }
+
+    const hydrated = await finalizeSignedInSession()
+    return { status: 'SIGNED_IN', user: hydrated, alreadySignedIn: false }
+  }
+
+  const resendSignInChallengeCode = async (): Promise<PendingSignInChallenge> => {
+    const creds = pendingCredentialsRef.current
+    if (!creds) {
+      clearPendingChallengeState()
+      throw new Error(
+        'Your sign-in session is no longer available for resend. Please return to sign in.',
+      )
+    }
+
+    const result = await signIn({
+      username: creds.username,
+      password: creds.password,
+    })
+
+    if (result.isSignedIn) {
+      await finalizeSignedInSession()
+      throw new Error(
+        'Authentication completed automatically. Refreshing your session.',
+      )
+    }
+
+    const challenge = mapSignInStepToChallenge(result.nextStep, creds.username)
+    setPendingChallenge(challenge)
+    setCanResendChallenge(true)
+    return challenge
+  }
+
+  const cancelSignInChallenge = useCallback(() => {
+    clearPendingChallengeState()
+  }, [clearPendingChallengeState])
+
   const signUpDonor = async (
     name: string,
     email: string,
     password: string,
+    phoneNumber?: string,
   ) => {
+    const normalizedEmail = email.trim().toLowerCase()
+    const userAttributes: Record<string, string> = {
+      email: normalizedEmail,
+      name: name.trim(),
+    }
+    if (phoneNumber && phoneNumber.trim()) {
+      const phoneCheck = normalizeE164Phone(phoneNumber)
+      if (phoneCheck.error) {
+        throw new Error(phoneCheck.error)
+      }
+      if (phoneCheck.value) {
+        userAttributes.phone_number = phoneCheck.value
+      }
+    }
+
     await signUp({
-      username: email.trim().toLowerCase(),
+      username: normalizedEmail,
       password,
       options: {
-        userAttributes: {
-          email: email.trim().toLowerCase(),
-          name: name.trim(),
-        },
+        userAttributes,
       },
     })
   }
@@ -251,6 +364,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOutUser = async () => {
     sessionVersion.current += 1
+    clearPendingChallengeState()
     try {
       await signOut()
     } finally {
@@ -266,8 +380,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         loading,
         sessionNotice,
+        pendingChallenge,
+        canResendChallenge,
         clearSessionNotice,
         signInUser,
+        confirmSignInChallenge,
+        resendSignInChallengeCode,
+        cancelSignInChallenge,
         signUpDonor,
         confirmRegistration,
         resendConfirmationCode,

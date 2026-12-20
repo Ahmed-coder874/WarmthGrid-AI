@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
   confirmUserAttribute,
+  fetchMFAPreference,
   fetchUserAttributes,
   sendUserAttributeVerificationCode,
+  updateMFAPreference,
   updatePassword,
   updateUserAttributes,
 } from 'aws-amplify/auth'
-import { CheckCircle2, KeyRound, Mail, RefreshCw, ShieldCheck, UserCircle } from 'lucide-react'
+import { CheckCircle2, KeyRound, Mail, RefreshCw, ShieldCheck, Smartphone, UserCircle } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
+import amplifyOutputs from '../../amplify_outputs.json'
 import { useAuth } from '../app/useAuth'
 import { isLocalDemoMode } from '../app/demoMode'
 import { PageHeader } from '../components/layout/PageHeader'
@@ -21,6 +24,14 @@ import {
   updateMyProfile,
 } from '../lib/api'
 import { toUserFacingError } from '../lib/apiErrors'
+import {
+  classifyMfaError,
+  maskPhoneNumber,
+  normalizeE164Phone,
+  readPoolMfaCapabilities,
+  sanitizeOtpInput,
+  type SupportedMfaType,
+} from '../lib/mfaAuth'
 
 const ROLE_LABELS: Record<string, string> = {
   Admins: 'Administrator',
@@ -78,6 +89,25 @@ export function AccountPage() {
   const [emailSuccess, setEmailSuccess] = useState<string | null>(null)
   const [emailError, setEmailError] = useState<string | null>(null)
 
+  const poolMfa = readPoolMfaCapabilities(
+    (amplifyOutputs as { auth?: { mfa_configuration?: string; mfa_methods?: string[] } }).auth,
+  )
+  const [cognitoPhone, setCognitoPhone] = useState('')
+  const [cognitoPhoneVerified, setCognitoPhoneVerified] = useState(false)
+  const [newPhoneInput, setNewPhoneInput] = useState('')
+  const [confirmReplacePhone, setConfirmReplacePhone] = useState(false)
+  const [phoneCode, setPhoneCode] = useState('')
+  const [phoneVerificationPending, setPhoneVerificationPending] = useState(false)
+  const [phoneBusy, setPhoneBusy] = useState(false)
+  const [phoneSuccess, setPhoneSuccess] = useState<string | null>(null)
+  const [phoneError, setPhoneError] = useState<string | null>(null)
+
+  const [mfaEnabledMethods, setMfaEnabledMethods] = useState<SupportedMfaType[]>([])
+  const [mfaPreferred, setMfaPreferred] = useState<SupportedMfaType | null>(null)
+  const [mfaBusy, setMfaBusy] = useState(false)
+  const [mfaSuccess, setMfaSuccess] = useState<string | null>(null)
+  const [mfaError, setMfaError] = useState<string | null>(null)
+
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -104,6 +134,19 @@ export function AccountPage() {
     let resolvedFirst = attrs.given_name ?? fallbackName.firstName
     let resolvedLast = attrs.family_name ?? fallbackName.lastName
     let resolvedPhone = attrs.phone_number ?? ''
+    setCognitoPhone(attrs.phone_number ?? '')
+    setCognitoPhoneVerified(attrs.phone_number_verified === 'true')
+
+    if (poolMfa.mode !== 'OFF') {
+      try {
+        const pref = await fetchMFAPreference()
+        setMfaEnabledMethods((pref.enabled ?? []) as SupportedMfaType[])
+        setMfaPreferred((pref.preferred ?? null) as SupportedMfaType | null)
+      } catch {
+        setMfaEnabledMethods([])
+        setMfaPreferred(null)
+      }
+    }
 
     try {
       const backendProfile = await getMyProfile()
@@ -144,7 +187,7 @@ export function AccountPage() {
       })
       setProfileLoading(false)
     }
-  }, [user, demo])
+  }, [user, demo, poolMfa.mode])
 
   useEffect(() => {
     let active = true
@@ -187,14 +230,8 @@ export function AccountPage() {
         given_name: cleanFirst,
         family_name: cleanLast,
       }
-      if (cleanPhone && /^\+[1-9]\d{6,14}$/.test(cleanPhone.replace(/[\s()-]/g, ''))) {
-        attrsToUpdate.phone_number = cleanPhone.replace(/[\s()-]/g, '')
-      } else if (cleanPhone) {
-        warnings.push(
-          'Phone number saved to your profile record. Use international format (+91...) to sync it with Cognito.',
-        )
-      }
-
+      // Never overwrite Cognito phone_number silently from the profile form;
+      // verified phone changes go through the dedicated Phone Verification section.
       await updateUserAttributes({ userAttributes: attrsToUpdate })
       await refreshSession()
 
@@ -333,6 +370,169 @@ export function AccountPage() {
       setEmailError(toUserFacingError(err, 'Could not resend verification code.'))
     } finally {
       setEmailBusy(false)
+    }
+  }
+
+  const handleRequestPhoneVerification = async (
+    event: FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault()
+    setPhoneSuccess(null)
+    setPhoneError(null)
+    const check = normalizeE164Phone(newPhoneInput)
+    if (check.error || !check.value) {
+      setPhoneError(
+        check.error ?? 'Enter a valid international phone number (for example, +919876543210).',
+      )
+      return
+    }
+    if (cognitoPhone && cognitoPhoneVerified && check.value !== cognitoPhone && !confirmReplacePhone) {
+      setPhoneError(
+        'Please confirm that you want to replace your existing verified phone number.',
+      )
+      return
+    }
+    setPhoneBusy(true)
+    try {
+      const result = await updateUserAttributes({
+        userAttributes: { phone_number: check.value },
+      })
+      const step = result.phone_number?.nextStep?.updateAttributeStep
+      setCognitoPhone(check.value)
+      setCognitoPhoneVerified(false)
+      setConfirmReplacePhone(false)
+      if (step === 'CONFIRM_ATTRIBUTE_WITH_CODE') {
+        setPhoneVerificationPending(true)
+        setPhoneSuccess(
+          `A verification SMS was requested from Amazon Cognito for ${maskPhoneNumber(check.value)}. Enter the 6-digit code below.`,
+        )
+      } else {
+        await sendUserAttributeVerificationCode({
+          userAttributeKey: 'phone_number',
+        })
+        setPhoneVerificationPending(true)
+        setPhoneSuccess(
+          `A verification SMS was requested from Amazon Cognito for ${maskPhoneNumber(check.value)}.`,
+        )
+      }
+    } catch (err) {
+      setPhoneError(classifyMfaError(err).message)
+    } finally {
+      setPhoneBusy(false)
+    }
+  }
+
+  const handleConfirmPhoneCode = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setPhoneSuccess(null)
+    setPhoneError(null)
+    if (!/^\d{6}$/.test(phoneCode.trim())) {
+      setPhoneError('Enter the 6-digit SMS verification code from Cognito.')
+      return
+    }
+    setPhoneBusy(true)
+    try {
+      await confirmUserAttribute({
+        userAttributeKey: 'phone_number',
+        confirmationCode: phoneCode.trim(),
+      })
+      setCognitoPhoneVerified(true)
+      setPhoneVerificationPending(false)
+      setPhoneCode('')
+      setNewPhoneInput('')
+      await refreshSession()
+      setPhoneSuccess(
+        'Phone number verified by Amazon Cognito. SMS OTP MFA can now be used once enabled on the user pool.',
+      )
+    } catch (err) {
+      setPhoneError(classifyMfaError(err).message)
+    } finally {
+      setPhoneBusy(false)
+    }
+  }
+
+  const handleResendPhoneCode = async () => {
+    setPhoneBusy(true)
+    setPhoneError(null)
+    setPhoneSuccess(null)
+    try {
+      await sendUserAttributeVerificationCode({
+        userAttributeKey: 'phone_number',
+      })
+      setPhoneSuccess('A new SMS verification code was requested from Amazon Cognito.')
+    } catch (err) {
+      setPhoneError(classifyMfaError(err).message)
+    } finally {
+      setPhoneBusy(false)
+    }
+  }
+
+  const handleUpdateMfaPreference = async (
+    preferred: SupportedMfaType | 'OFF',
+  ) => {
+    setMfaSuccess(null)
+    setMfaError(null)
+    if (poolMfa.mode === 'OFF') {
+      setMfaError(
+        'MFA is not yet enabled on the Cognito User Pool. Complete AWS SES/SMS prerequisites first.',
+      )
+      return
+    }
+    if (preferred === 'SMS' && !cognitoPhoneVerified) {
+      setMfaError(
+        'SMS OTP cannot be enabled until a valid international phone number is added and verified.',
+      )
+      return
+    }
+    if (preferred === 'EMAIL' && !user?.emailVerified) {
+      setMfaError(
+        'Email OTP requires a verified email address on your Cognito account.',
+      )
+      return
+    }
+    if (preferred === 'OFF' && poolMfa.mode === 'REQUIRED') {
+      setMfaError('MFA is required by your organization policy and cannot be disabled.')
+      return
+    }
+
+    setMfaBusy(true)
+    try {
+      if (preferred === 'OFF') {
+        await updateMFAPreference({
+          email: 'DISABLED',
+          sms: 'DISABLED',
+        })
+        setMfaEnabledMethods([])
+        setMfaPreferred(null)
+        setMfaSuccess('Optional MFA preferences disabled for your account.')
+      } else {
+        await updateMFAPreference({
+          email:
+            preferred === 'EMAIL'
+              ? 'PREFERRED'
+              : poolMfa.enabledMethods.includes('EMAIL') && user?.emailVerified
+                ? 'ENABLED'
+                : 'DISABLED',
+          sms:
+            preferred === 'SMS'
+              ? 'PREFERRED'
+              : poolMfa.enabledMethods.includes('SMS') && cognitoPhoneVerified
+                ? 'ENABLED'
+                : 'DISABLED',
+        })
+        const refreshed = await fetchMFAPreference()
+        setMfaEnabledMethods((refreshed.enabled ?? []) as SupportedMfaType[])
+        setMfaPreferred((refreshed.preferred ?? preferred) as SupportedMfaType)
+        setMfaSuccess(
+          preferred === 'EMAIL'
+            ? 'Email OTP set as your preferred MFA method.'
+            : 'SMS OTP set as your preferred MFA method.',
+        )
+      }
+    } catch (err) {
+      setMfaError(classifyMfaError(err).message)
+    } finally {
+      setMfaBusy(false)
     }
   }
 
@@ -638,6 +838,187 @@ export function AccountPage() {
 
           <Card>
             <CardHeader
+              title="Phone Number Verification"
+              subtitle="Add and verify an international mobile number (+91...) via Amazon Cognito for SMS OTP MFA."
+              action={<Smartphone className="h-5 w-5 text-forest-700" aria-hidden="true" />}
+            />
+            <div className="space-y-4 p-5">
+              <p className="text-xs text-ink-muted">
+                Current phone:{' '}
+                <strong className="text-ink">
+                  {cognitoPhone ? maskPhoneNumber(cognitoPhone) : 'Not added'}
+                </strong>{' '}
+                {cognitoPhone ? (
+                  <Badge tone={cognitoPhoneVerified ? 'forest' : 'amber'}>
+                    {cognitoPhoneVerified ? 'Verified' : 'Unverified'}
+                  </Badge>
+                ) : null}
+              </p>
+
+              {!poolMfa.enabledMethods.includes('SMS') ? (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                  SMS verification and SMS OTP delivery are not enabled on the live AWS Cognito User Pool yet (SNS caller role and SMS sandbox exit pending). Phone verification is paused until AWS SMS delivery is configured.
+                </p>
+              ) : !cognitoPhoneVerified ? (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                  SMS OTP cannot be enabled until a valid phone number is added and verified through Amazon Cognito.
+                </p>
+              ) : null}
+
+              {phoneSuccess ? (
+                <p role="status" className="rounded-xl border border-forest-200 bg-forest-50 p-3 text-xs text-forest-800">
+                  {phoneSuccess}
+                </p>
+              ) : null}
+              {phoneError ? (
+                <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800">
+                  {phoneError}
+                </p>
+              ) : null}
+
+              <form onSubmit={handleRequestPhoneVerification} noValidate className="space-y-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <label className="block flex-1 text-xs font-medium text-ink">
+                    Mobile number (E.164 format)
+                    <input
+                      type="tel"
+                      disabled={!poolMfa.enabledMethods.includes('SMS') || phoneBusy}
+                      value={newPhoneInput}
+                      onChange={(e) => setNewPhoneInput(e.target.value)}
+                      placeholder="+919876543210"
+                      className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm text-ink focus:border-forest-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                    />
+                  </label>
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    disabled={!poolMfa.enabledMethods.includes('SMS') || phoneBusy || !newPhoneInput.trim()}
+                  >
+                    {phoneBusy ? 'Sending…' : 'Send SMS code'}
+                  </Button>
+                </div>
+                {cognitoPhone && cognitoPhoneVerified ? (
+                  <label className="flex items-start gap-2 text-xs text-ink-muted">
+                    <input
+                      type="checkbox"
+                      checked={confirmReplacePhone}
+                      onChange={(e) => setConfirmReplacePhone(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>I confirm I want to replace my existing verified phone number.</span>
+                  </label>
+                ) : null}
+              </form>
+
+              {phoneVerificationPending ? (
+                <form
+                  onSubmit={handleConfirmPhoneCode}
+                  noValidate
+                  className="flex flex-col gap-3 rounded-xl border border-border-warm bg-canvas p-4 sm:flex-row sm:items-end"
+                >
+                  <label className="block flex-1 text-xs font-medium text-ink">
+                    SMS verification code
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={phoneCode}
+                      onChange={(e) => setPhoneCode(sanitizeOtpInput(e.target.value))}
+                      placeholder="000000"
+                      className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-surface px-3 font-mono text-sm tracking-widest text-ink focus:border-forest-600 focus:outline-none"
+                    />
+                  </label>
+                  <div className="flex gap-2">
+                    <Button type="submit" disabled={phoneBusy || phoneCode.length !== 6}>
+                      Verify phone
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      disabled={phoneBusy}
+                      onClick={() => void handleResendPhoneCode()}
+                    >
+                      Resend
+                    </Button>
+                  </div>
+                </form>
+              ) : null}
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title="Multi-Factor Authentication (MFA)"
+              subtitle="Standard Cognito MFA sends one code per sign-in using your preferred verified factor."
+              action={<ShieldCheck className="h-5 w-5 text-forest-700" aria-hidden="true" />}
+            />
+            <div className="space-y-4 p-5">
+              {mfaSuccess ? (
+                <p role="status" className="rounded-xl border border-forest-200 bg-forest-50 p-3 text-xs text-forest-800">
+                  {mfaSuccess}
+                </p>
+              ) : null}
+              {mfaError ? (
+                <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800">
+                  {mfaError}
+                </p>
+              ) : null}
+
+              {poolMfa.mode === 'OFF' ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950">
+                  <p className="font-semibold">Cognito MFA is not enabled on the server yet</p>
+                  <p className="mt-1 leading-relaxed">
+                    This frontend already handles Email OTP and SMS OTP challenges, but the live Cognito User Pool currently reports <code className="font-mono">MFA: NONE</code>. Enablement requires AWS SES sender verification (for Email OTP) and SNS/SMS configuration (for SMS OTP) before activating Optional MFA on the existing pool.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3 text-sm">
+                  <p className="text-xs text-ink-muted">
+                    Pool mode: <strong className="text-ink">{poolMfa.mode}</strong> · Preferred:{' '}
+                    <strong className="text-ink">{mfaPreferred ?? 'None selected'}</strong>
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {poolMfa.enabledMethods.includes('EMAIL') ? (
+                      <Button
+                        variant={mfaPreferred === 'EMAIL' ? 'primary' : 'outline'}
+                        size="sm"
+                        disabled={mfaBusy || !user.emailVerified}
+                        onClick={() => void handleUpdateMfaPreference('EMAIL')}
+                      >
+                        Prefer Email OTP
+                      </Button>
+                    ) : null}
+                    {poolMfa.enabledMethods.includes('SMS') ? (
+                      <Button
+                        variant={mfaPreferred === 'SMS' ? 'primary' : 'outline'}
+                        size="sm"
+                        disabled={mfaBusy || !cognitoPhoneVerified}
+                        onClick={() => void handleUpdateMfaPreference('SMS')}
+                      >
+                        Prefer SMS OTP
+                      </Button>
+                    ) : null}
+                    {poolMfa.mode === 'OPTIONAL' && mfaEnabledMethods.length > 0 ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={mfaBusy}
+                        onClick={() => void handleUpdateMfaPreference('OFF')}
+                      >
+                        Disable MFA
+                      </Button>
+                    ) : null}
+                  </div>
+                  <p className="text-xs text-ink-subtle">
+                    Keep an alternate verified account-recovery method available so MFA never locks you out of password recovery.
+                  </p>
+                </div>
+              )}
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader
               title="Change Password"
               subtitle="Updates your password directly in Amazon Cognito."
               action={<KeyRound className="h-5 w-5 text-forest-700" aria-hidden="true" />}
@@ -751,6 +1132,18 @@ export function AccountPage() {
                     : user.emailVerified
                       ? 'Verified'
                       : 'Not verified'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase text-ink-subtle">
+                  Phone Verification
+                </dt>
+                <dd className="mt-1 text-ink">
+                  {!cognitoPhone
+                    ? 'Not added'
+                    : cognitoPhoneVerified
+                      ? `Verified (${maskPhoneNumber(cognitoPhone)})`
+                      : `Unverified (${maskPhoneNumber(cognitoPhone)})`}
                 </dd>
               </div>
               <div>

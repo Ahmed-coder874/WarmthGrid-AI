@@ -103,4 +103,6 @@ Verified read-only on `2026-12-20`:
 - 13/13 DynamoDB tables `ACTIVE` (`PAY_PER_REQUEST`): `CollectionCentre: 1`, `RoleApplication: 2`, `User: 2`, remaining 10 tables currently `0` records (no synthetic seed records added).
 - 10/10 application Lambda functions deployed on `nodejs22.x`.
 - 34 AppSync `AWS_LAMBDA` data sources wired across 19 CloudFormation stacks.
-- Static frontend live on AWS Amplify Hosting (`ap-south-1`).
+- Cognito User Pool: `ESSENTIALS` tier, `MfaConfiguration: OFF`, `EmailSendingAccount: COGNITO_DEFAULT`, `AccountRecoverySetting: 1:verified_email`, `DeletionProtection: INACTIVE`, `3` users (`2` confirmed with verified emails, `1` unconfirmed, `0` verified phone numbers).
+- SES (`ap-south-1`): sandbox (`ProductionAccessEnabled: false`, `EnforcementStatus: HEALTHY`, `200`/day quota, `1`/sec, `0` verified sender identities, `0` configuration sets, `BOUNCE`/`COMPLAINT` suppression enabled). SNS & End User Messaging SMS (`ap-south-1`): sandbox (`$1` monthly cap, `0` verified destination numbers, no Cognito SMS IAM role).
+- Static frontend live on AWS Amplify Hosting (`ap-south-1`, deployment job `3`, compatible with `MFA: OFF` and ready for `OPTIONAL` Email/SMS MFA once AWS prerequisites are approved).

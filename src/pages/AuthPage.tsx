@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../app/useAuth'
+import { MfaChallengePanel } from '../components/auth/MfaChallengePanel'
 import {
   getDefaultRouteForGroups,
   resolvePostAuthDestination,
 } from '../lib/authRedirect'
+import { classifyMfaError, normalizeE164Phone } from '../lib/mfaAuth'
 
 type AuthMode = 'login' | 'register' | 'confirm' | 'forgot' | 'reset'
 
@@ -16,8 +18,13 @@ export function AuthPage() {
     user,
     loading,
     sessionNotice,
+    pendingChallenge,
+    canResendChallenge,
     clearSessionNotice,
     signInUser,
+    confirmSignInChallenge,
+    resendSignInChallengeCode,
+    cancelSignInChallenge,
     signUpDonor,
     confirmRegistration,
     resendConfirmationCode,
@@ -40,6 +47,7 @@ export function AuthPage() {
   const [email, setEmail] = useState(
     () => sessionStorage.getItem('warmthgrid_registration_email') ?? '',
   )
+  const [phoneNumber, setPhoneNumber] = useState('')
   const [password, setPassword] = useState('')
   const [confirmNewPassword, setConfirmNewPassword] = useState('')
   const [code, setCode] = useState('')
@@ -103,6 +111,22 @@ export function AuthPage() {
 
     try {
       const result = await signInUser(email, password)
+      if (result.status === 'CHALLENGE_REQUIRED') {
+        setPassword('')
+        if (result.challenge.step === 'CONFIRM_SIGN_UP') {
+          const normalized = email.trim().toLowerCase()
+          sessionStorage.setItem('warmthgrid_registration_email', normalized)
+          changeMode('confirm')
+          setMessage('Please confirm your email address before signing in.')
+          return
+        }
+        if (result.challenge.step === 'RESET_PASSWORD') {
+          changeMode('forgot')
+          setMessage('A password reset is required before you can sign in.')
+          return
+        }
+        return
+      }
       const destination = resolvePostAuthDestination(
         fromPathname,
         result.user.groups,
@@ -115,22 +139,84 @@ export function AuthPage() {
     }
   }
 
+  const handleMfaResponse = async (challengeResponse: string) => {
+    if (busy) return
+    setError('')
+    setMessage('')
+    setBusy(true)
+    try {
+      const result = await confirmSignInChallenge(challengeResponse)
+      if (result.status === 'CHALLENGE_REQUIRED') {
+        if (result.challenge.step === 'CONFIRM_SIGN_UP') {
+          cancelSignInChallenge()
+          changeMode('confirm')
+          setMessage('Please verify your email address to complete sign-in.')
+          return
+        }
+        if (result.challenge.step === 'RESET_PASSWORD') {
+          cancelSignInChallenge()
+          changeMode('forgot')
+          setMessage('Please reset your password to continue.')
+          return
+        }
+        return
+      }
+      const destination = resolvePostAuthDestination(
+        fromPathname,
+        result.user.groups,
+      )
+      navigate(destination, { replace: true })
+    } catch (err) {
+      setError(classifyMfaError(err).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleResendMfaCode = async () => {
+    if (busy) return
+    setError('')
+    setMessage('')
+    setBusy(true)
+    try {
+      await resendSignInChallengeCode()
+      setMessage('A new verification code has been requested from Amazon Cognito.')
+    } catch (err) {
+      setError(classifyMfaError(err).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCancelMfa = () => {
+    cancelSignInChallenge()
+    setPassword('')
+    setError('')
+    setMessage('')
+  }
+
   const handleRegister = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (loading || busy) return
     setError('')
     setMessage('')
+    const phoneCheck = normalizeE164Phone(phoneNumber)
+    if (phoneCheck.error) {
+      setError(phoneCheck.error)
+      return
+    }
     setBusy(true)
 
     try {
-      await signUpDonor(name, email, password)
+      await signUpDonor(name, email, password, phoneCheck.value ?? undefined)
       const normalizedEmail = email.trim().toLowerCase()
       sessionStorage.setItem('warmthgrid_registration_email', normalizedEmail)
       setEmail(normalizedEmail)
       setPassword('')
+      setPhoneNumber('')
       changeMode('confirm')
       setMessage(
-        'Registration submitted. Check your email for the verification code.',
+        'Registration submitted. Check your email for the verification code. Phone numbers can also be verified later in My Profile if SMS OTP MFA is enabled.',
       )
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to register.')
@@ -297,6 +383,33 @@ export function AuthPage() {
               {switchingAccount ? 'Signing out…' : 'Sign out & switch account'}
             </button>
           </div>
+        </section>
+      </main>
+    )
+  }
+
+  if (pendingChallenge && mode === 'login') {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-canvas px-4 py-10">
+        <section className="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-8 shadow-sm">
+          <div className="mb-4 text-center">
+            <Link
+              to="/"
+              className="text-sm font-semibold text-forest-700 hover:underline"
+            >
+              WarmthGrid AI
+            </Link>
+          </div>
+          <MfaChallengePanel
+            challenge={pendingChallenge}
+            busy={busy}
+            canResend={canResendChallenge}
+            error={error}
+            message={message}
+            onSubmitResponse={handleMfaResponse}
+            onResendCode={handleResendMfaCode}
+            onCancel={handleCancelMfa}
+          />
         </section>
       </main>
     )
@@ -485,6 +598,25 @@ export function AuthPage() {
               />
               <p className="mt-1 text-xs text-gray-500">
                 Minimum 8 characters, including uppercase, lowercase, number and symbol.
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="register-phone" className="mb-1 block text-sm font-medium text-gray-700">
+                Mobile number <span className="font-normal text-gray-500">(optional)</span>
+              </label>
+              <input
+                id="register-phone"
+                type="tel"
+                autoComplete="tel"
+                disabled={busy}
+                value={phoneNumber}
+                onChange={(event) => setPhoneNumber(event.target.value)}
+                className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-forest-700"
+                placeholder="+919876543210"
+              />
+              <p className="mt-1 text-xs text-gray-500">
+                International E.164 format. Optional now — required only if you later enable SMS OTP MFA.
               </p>
             </div>
 

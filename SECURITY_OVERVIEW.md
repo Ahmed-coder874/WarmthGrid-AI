@@ -27,6 +27,19 @@ This document summarizes the implemented security architecture, controls verifie
 
 ---
 
+## Cognito Dual-Channel MFA & OTP Controls (Local Frontend Complete; Server Pending)
+
+- **Exclusive Cognito verification:** OTP challenges (`CONFIRM_SIGN_IN_WITH_EMAIL_CODE`, `CONFIRM_SIGN_IN_WITH_SMS_CODE`, `CONFIRM_SIGN_IN_WITH_TOTP_CODE`, `CONTINUE_SIGN_IN_WITH_MFA_SELECTION`, `CONTINUE_SIGN_IN_WITH_MFA_SETUP_SELECTION`, `CONTINUE_SIGN_IN_WITH_EMAIL_SETUP`, `CONTINUE_SIGN_IN_WITH_TOTP_SETUP`) are verified exclusively through `aws-amplify/auth` `confirmSignIn`. No custom plaintext OTP storage, frontend bypass flags, or hardcoded codes exist.
+- **Zero persistent credential/OTP storage:** Pending MFA resend credentials live strictly in an in-memory React ref (`pendingCredentialsRef`) inside `AuthProvider`, never in `localStorage`, `sessionStorage`, URLs, logs, or error messages, and are cleared immediately on completion, cancellation, sign-out, or unmount.
+- **Masked destinations:** `maskEmail` and `maskPhoneNumber` ensure full emails and phone numbers are never displayed on OTP screens.
+- **Safe resend & throttling:** Resend uses a 60-second cooldown, disables repeated submissions while verifying, and re-initiates `signIn` honestly (standard Cognito has no standalone MFA resend endpoint).
+- **Phone attribute integrity:** `AccountPage.tsx` no longer silently overwrites `phone_number` during general profile edits; phone updates require E.164 validation, explicit confirmation before replacing an already-verified number, and Cognito SMS OTP attribute verification (`confirmUserAttribute`).
+- **Session gate:** `AuthContext` never populates `user` or grants route access until `confirmSignIn` returns `isSignedIn: true` and Cognito tokens hydrate via `refreshSession()`.
+- **Current production status (`2026-12-20`):** Live Cognito pool is `ESSENTIALS` tier with `MfaConfiguration: OFF`, `EmailSendingAccount: COGNITO_DEFAULT`, `0` SES identities / `0` configuration sets (SES sandbox, `BOUNCE` + `COMPLAINT` account suppression enabled), no SNS caller role, and SNS/End User Messaging SMS in sandbox (`$1` limit, `0` verified numbers). `AccountPage` honestly displays MFA as disabled server-side and disables SMS phone verification until AWS SMS is configured. Neither real Email OTP nor real SMS OTP delivery has been executed yet.
+- **Additional verified hardening observations:** Cognito App Client has `PreventUserExistenceErrors: ENABLED`, `ClientHasSecret: False`, `AuthSessionValidity: 3` minutes, `USER_SRP_AUTH` enabled; AppSync currently has `AWS_IAM` additional auth mode (rejected for Identity Pool IAM by VTL guards), `logConfig: false`, `xrayEnabled: false`, `wafWebAclArn: false`; User Pool `DeletionProtection: INACTIVE` (safe to enable to guard against accidental deletion with zero login impact, pending owner approval).
+
+---
+
 ## Secrets, Frontend Bundle, & Headers
 
 - **No hardcoded credentials:** `src/` and `dist/` scans returned **0 matches** for AWS access keys, session keys, private keys, account IDs, or bundled demo fixtures.

@@ -11,6 +11,24 @@
 
 ---
 
+## Under-3-Minute YouTube Demo Script (WeMakeDevs Winter Hacks 2026)
+
+*Target length: **2:45** (strictly under the **3:00** YouTube maximum). Upload as **Public** or **Unlisted** and verify the link opens in a signed-out/incognito window before submitting.*
+
+| Time | Beat | Screen / Action | Spoken Script (Concise) |
+| --- | --- | --- | --- |
+| **0:00–0:20** | **1. Problem & Solution** | Landing page (`/`) | "Every winter, donors give coats and blankets while shelters face overnight shortages—yet disconnected spreadsheets cause overflows, slow deliveries, and weak privacy. WarmthGrid AI turns donated warmth into delivered warmth in one role-based AWS web app." |
+| **0:20–0:35** | **2. Live Website** | Show HTTPS URL bar (`main.d1mulxif115bss.amplifyapp.com`), scroll hero + mobile view | "This is the live production build hosted on AWS Amplify Hosting in Mumbai (`ap-south-1`), with HTTPS, SPA routing, and HTTP security headers." |
+| **0:35–1:00** | **3. Role-Based Security** | Visit `/donations` signed out → redirects to `/login`; show `/register` | "Signed-out users are redirected to Cognito sign-in. Public signup assigns only the `Donors` group in a post-confirmation Lambda—users can never self-assign Admin, Coordinator, or Volunteer access. Elevated roles go through an Admin-reviewed application workflow." |
+| **1:00–1:30** | **4. AWS Architecture** | Show Mermaid diagram in `PROJECT_ARCHITECTURE.md` | "Under the hood, WarmthGrid AI runs on AWS Amplify Gen 2: Amazon Cognito for RBAC auth, AWS AppSync GraphQL with 39 VTL pipeline guards and field-level auth, 10 `nodejs22.x` Lambda functions, and 13 `PAY_PER_REQUEST` DynamoDB tables using atomic transactions and optimistic concurrency." |
+| **1:30–2:10** | **5. Real Working Workflow** | Signed-in **Admin** (`/admin/centres`, `/admin/applications`) → **Donor** (`/donations` loading live centre, donation tracking/history, `/support` or `/notifications`) | "Here in the live Admin console, I register real collection centres and review role applications. Switching to a Donor account, `/donations` loads active centres using minimal GraphQL projections that hide Admin-only metadata. Donors register supplies atomically, track their own history after refresh, and use in-app support and notifications." |
+| **2:10–2:30** | **6. What Makes It Useful** | Flash `/allocation` & `/inventory` privacy concept (or docs summary if empty) | "Operational views mask individual donor names server-side, shelter records are isolated by bare Cognito `sub`, and Smart Allocation uses transparent, deterministic scoring—urgency, proximity, inventory fit, and weather exposure—instead of a black box." |
+| **2:30–2:45** | **7. Honest Limitations & Close** | End on landing page + GitHub URL | "To be transparent: no generative AI runs at runtime, no live GPS/weather feeds are claimed, Email/SMS OTP MFA is built in the frontend while SES/SMS remain in sandbox awaiting setup, and Volunteer/Coordinator live tests need approved accounts. Source and docs are public on GitHub—thank you!" |
+
+*Recording rule: hide passwords, MFA codes, browser autofill popups, and any AWS Console account/pool IDs. Never claim fabricated relief deliveries or beneficiary totals.*
+
+---
+
 ## Live Demo Sequence (5–7 Minutes)
 
 ### 1. Problem & Overview (30 seconds)
@@ -48,6 +66,6 @@ Open `/analytics` (Admin) to show live totals derived from DynamoDB. Close by su
 ## Disclosures to State Clearly
 
 - Smart Allocation is **deterministic rule-based scoring**, not generative/predictive AI.
-- Outbound **email via Amazon SES** is implemented in code (`skipped_unconfigured`) awaiting sender identity verification and production access.
+- Outbound **email via Amazon SES** and **Cognito Email/SMS MFA** are implemented in frontend/shared code but remain inactive server-side (Cognito `ESSENTIALS` tier with `MFA: OFF`, SES sandbox with `0` verified identities, SNS/End User Messaging SMS sandbox with `$1` cap and no IAM caller role). In-app notifications and support conversations are active.
 - Live operational counts reflect genuine DynamoDB entries only — zero seeded fake impact totals.
 - Volunteer and Shelter Coordinator end-to-end live testing requires approved accounts assigned to those Cognito groups.

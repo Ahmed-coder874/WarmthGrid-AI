@@ -53,10 +53,10 @@ AI-assisted development tools were used during development and submission prepar
 - **Antigravity** (agentic coding assistant) — used to inspect code, diagnose/fix authorization and compatibility issues, author regression tests, perform security/bundle scans, automate manual Amplify Hosting deployment, and draft documentation.
 - **ChatGPT** — used for architectural planning, prompt structuring, and submission preparation guidance.
 
-All code changes were verified with TypeScript checks, ESLint, 62 automated tests, production builds, and live AWS configuration checks where noted. WarmthGrid AI does **not** run generative AI models inside the application backend; Smart Allocation is deterministic rule-based scoring.
+All code changes were verified with TypeScript checks, ESLint, 80 automated tests (including 18 mocked/pure Cognito MFA tests), production builds, and live AWS configuration checks where noted. WarmthGrid AI does **not** run generative AI models inside the application backend; Smart Allocation is deterministic rule-based scoring.
 
 ### Verification note
-Public deployment, backend infrastructure, Donor end-to-end flow, and Admin collection-centre management are verified. Volunteer and Shelter Coordinator authenticated live journeys remain untested with live accounts because zero Cognito users are currently assigned to those groups.
+Public deployment (Amplify Hosting job `3`), backend infrastructure, Donor end-to-end flow, and Admin collection-centre management are verified. Volunteer and Shelter Coordinator authenticated live journeys remain untested with live accounts because zero Cognito users are currently assigned to those groups. Cognito Email/SMS OTP MFA challenge UI is deployed, while server-side MFA remains `OFF` pending Amazon SES sender verification + production access (Email OTP) and SNS/End User Messaging IAM role + India DLT compliance + sandbox exit (SMS OTP).
 
 ### Live application
 https://main.d1mulxif115bss.amplifyapp.com

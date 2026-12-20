@@ -33,7 +33,7 @@ WarmthGrid AI is a secure, full-stack winter-relief coordination platform powere
 
 1. **Production-Style Serverless AWS Architecture:** 13 active DynamoDB tables, 10 `nodejs22.x` Lambda functions, 34 AppSync Lambda data sources, Amazon Cognito RBAC, and live AWS Amplify Hosting with SPA fallback and security headers — built at `$0.00` current monthly spend.
 2. **Real Ownership & Concurrency Guarantees:** Bare Cognito `sub` claim standardization, atomic `activeLock` role-application deduplication, lock/fencing coordinator reassignment with strongly consistent `BatchGetItem` verification, and resilient frontend `Promise.allSettled` loading.
-3. **Verified Engineering Quality:** 62 automated unit, workflow, security, and CDK/GraphQL synthesis tests; zero production dependency vulnerabilities; zero secrets or demo fixtures in the production bundle; and route-level lazy loading with Rolldown vendor chunk splitting.
+3. **Verified Engineering Quality:** 80 automated unit, workflow, MFA, security, and CDK/GraphQL synthesis tests; zero production dependency vulnerabilities; zero secrets or demo fixtures in the production bundle; and route-level lazy loading with Rolldown vendor chunk splitting.
 
 ## Three Strongest Social-Impact Benefits
 
@@ -46,7 +46,8 @@ WarmthGrid AI is a secure, full-stack winter-relief coordination platform powere
 ## Scalability & Future Scope
 
 The serverless AWS Amplify Gen 2 architecture scales horizontally on `PAY_PER_REQUEST` DynamoDB and Lambda without idle server costs. Planned future enhancements include:
-- Verified Amazon SES sender identity and production access for email notifications.
+- Verified Amazon SES sender identity and production access for outbound email notifications and Cognito Email OTP MFA (User Pool is already on `ESSENTIALS` tier; frontend challenge handling is deployed and ready).
+- SNS/End User Messaging SMS configuration (IAM role, India DLT/sender-ID compliance, sandbox exit) for optional SMS OTP MFA.
 - Live weather API ingestion for automated cold-snap urgency scoring.
 - Volunteer pickup/drop-off manifest UI wired to the already-implemented `getMyAssignedDeliveryManifest` backend query.
 - Mobile-friendly QR handoff confirmation, optional GPS tracking, and historical time-series impact analytics.

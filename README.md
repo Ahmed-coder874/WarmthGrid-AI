@@ -29,7 +29,7 @@ WarmthGrid AI unifies the winter-relief workflow inside one responsive, role-awa
 
 ## 4. Key Features
 
-- **Role-Based Authentication & Onboarding:** Email sign-in, Donor self-registration, email confirmation (`/confirm`), forgot/reset password flow, session restoration, cross-tab sync, and safe account switching via Amazon Cognito. Public signup assigns `Donors` only; privileged roles cannot be self-selected.
+- **Role-Based Authentication & Onboarding:** Email sign-in, Donor self-registration (with optional E.164 phone number), email confirmation (`/confirm`), forgot/reset password flow, session restoration, cross-tab sync, safe account switching, and local **Cognito MFA challenge handling** (`EMAIL` OTP, `SMS` OTP, MFA method selection, setup prompts, and `TOTP` fallback) via Amazon Cognito. Public signup assigns `Donors` only; privileged roles cannot be self-selected. *(Server-side Cognito MFA activation remains pending AWS SES/SMS prerequisites and approval — live production currently reports `mfa_configuration: NONE`.)*
 - **Controlled Role Applications:** Donors can apply for `Volunteer` or `ShelterCoordinator` access (`/request-access`) and track progress (`/my-applications`). Admins review submissions (`/admin/applications`), and approval assigns only the matching existing Cognito group.
 - **Collection-Centre Management (Admin):** Create and update centres, operating hours, lead names, and capacity limits (`/admin/centres`), with capacity utilization bars and status (`open` / `near_capacity`).
 - **Donation Registration & Tracking (Donor / Admin):** Check available centre capacity, register donations with review confirmation, view records/history/tracking tabs (`/donations`), and cancel unallocated donations atomically.
@@ -131,7 +131,7 @@ No `.env` file is required by the frontend. Runtime AWS configuration is read ex
 npx tsc -b --noEmit                          # Frontend TypeScript check
 npx tsc --noEmit -p amplify/tsconfig.json    # Backend TypeScript check
 npm.cmd run lint                             # ESLint check
-node --test tests/*.test.mjs                 # 62 automated unit/auth/synthesis tests
+node --test tests/*.test.mjs                 # 80 automated unit/auth/MFA/synthesis tests
 npm.cmd run build                            # Production bundle into dist/
 npm.cmd audit --omit=dev                     # Production dependency vulnerability audit
 ```
@@ -175,6 +175,7 @@ No AI model is called at runtime inside WarmthGrid AI's application backend; Sma
 - **Outbound email (SES) inactive:** Email templates and sending code exist and return `skipped_unconfigured`. Amazon SES remains in sandbox mode with no verified sender identity; in-app notifications and support tickets are the active channels.
 - **Real-world deployment scope:** WarmthGrid AI is a hackathon prototype with genuine cloud infrastructure; no real-world beneficiary distribution, user growth, or relief impact figures are claimed.
 - **Planned future features not yet built:** Demand forecasting, live GPS/route tracking, geographic maps, SMS/push notifications, QR delivery sign-off, live weather APIs, historical time-series analytics, a collection-centre inactive/archived status, and a UI modal wired to the backend `getMyAssignedDeliveryManifest` query.
+- **Cognito MFA (Email OTP & SMS OTP) pending cloud enablement:** Frontend OTP verification, challenge selection, masked destinations, 60-second resend cooldown, and profile phone-verification / MFA preference controls are implemented and unit-tested locally. The live Cognito User Pool is already on the `ESSENTIALS` tier, but MFA remains `OFF` pending Amazon SES sender verification + sandbox exit (for Email OTP), SNS/End User Messaging SMS IAM role + India DLT compliance + sandbox exit (for SMS OTP), and explicit deployment approval. Neither real Email OTP nor real SMS OTP delivery has been tested yet.
 - **Dev-tooling advisories:** Production runtime dependencies (`npm audit --omit=dev`) have **0 vulnerabilities**. Transitive advisories exist inside dev/build-time Amplify CLI/CDK dependencies (not bundled into `dist/`); see [SECURITY_OVERVIEW.md](SECURITY_OVERVIEW.md).
 
 ---

@@ -9,7 +9,7 @@
 - [x] Role-based navigation, lazy route loading, Rolldown vendor chunk splitting (`index` chunk ~`20.7 kB` gzip).
 - [x] Explicit minimal `selectionSet` projections on all 7 `client.models.*.list()` helpers (fixes Donor `CollectionCentre.adminUserId` error and 4 latent cross-role risks).
 - [x] `OperationalDonationInventory` decoupled via `Promise.allSettled`.
-- [x] Frontend TypeScript, backend TypeScript, ESLint, 62 automated tests, and production build verified (see [TESTING_REPORT.md](TESTING_REPORT.md)).
+- [x] Frontend TypeScript, backend TypeScript, ESLint, **80 automated tests** (incl. 18 mocked/pure MFA tests), and production build verified (see [TESTING_REPORT.md](TESTING_REPORT.md)).
 - [x] Production dependencies (`npm audit --omit=dev`): **0 vulnerabilities**.
 - [x] Production `dist/` bundle scanned: **0 hardcoded credentials, account IDs, or demo fixtures**.
 
@@ -25,8 +25,9 @@
 - [x] AWS Amplify Hosting app deployed in `ap-south-1` via manual prebuilt `dist/` ZIP (no GitHub push required, no domain purchased).
 - [x] SPA fallback rewrite (`200 → /index.html`) configured for client-side routes.
 - [x] Security headers configured (`HSTS`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`).
-- [x] Public URL verified over HTTPS via `curl.exe` (HTTP `200` on `/`, `/login`, `/register`, `/confirm`, `/donations`, `/admin/centres`, `/nonexistent-route-check` + security headers).
-- [ ] Perform quick interactive desktop/mobile browser walkthrough on the live public URL (automated browser subagent was cancelled before finishing) and capture final screenshots.
+- [x] Live public URL verified via headless browser (job `3`, `2026-12-20`): desktop (`1280×800`) & mobile (`390×844`), `/`, `/login` (+ reload), `/register`, `/confirm`, `/donations → /login` redirect, `/nonexistent-route-check` — HTTP `200`, `0` console errors, `0` failed requests.
+- [x] Cognito MFA frontend (`EMAIL` / `SMS` / selection / setup / masked OTP / 60s cooldown / phone verification / MFA preferences) deployed safely to existing Amplify Hosting app (job `3`) with honest server-disabled status while Cognito `MfaConfiguration` remains `OFF`.
+- [ ] Complete AWS SES sender verification + production access (Email OTP) and SNS/End User Messaging SMS setup (SMS OTP) before enabling `OPTIONAL` MFA in production.
 
 ## 4. Authentication & Authorization
 - [x] Public signup assigns `Donors` only (no self-elevation).
@@ -38,18 +39,19 @@
 ## 5. Documentation & Pitch Materials
 - [x] `README.md` refreshed with live URL and accurate deployed state (no internal AWS IDs).
 - [x] `PROJECT_ARCHITECTURE.md` refreshed with Mermaid diagram, 13 models, and 10 Lambdas.
-- [x] `DEPLOYMENT_GUIDE.md` created (manual hosting steps, SPA fallback, cost profile, SES status).
-- [x] `SECURITY_OVERVIEW.md` created (auth/data isolation, bundle scan, dependency audit).
-- [x] `TESTING_REPORT.md` created (automated + live AWS + role matrix).
-- [x] `HACKATHON_DEMO.md` refreshed with practical 5–7 minute demo runbook.
-- [x] `HACKATHON_PITCH.md` refreshed with innovations, achievements, impact, and roadmap.
+- [x] `DEPLOYMENT_GUIDE.md` maintained (manual hosting steps, SES personal-Gmail guide & prod-access draft, India DLT/SMS plan & IAM role template, DeletionProtection note).
+- [x] `SECURITY_OVERVIEW.md` maintained (auth/data isolation, MFA controls, SES suppression check, bundle scan, dependency audit).
+- [x] `TESTING_REPORT.md` maintained (80/80 automated + live AWS + role matrix).
+- [x] `HACKATHON_DEMO.md` updated with timestamped `< 3:00` YouTube demo script and 5–7 minute runbook.
+- [x] `HACKATHON_PITCH.md` updated (innovations, achievements, 80 tests, impact, and roadmap).
 - [x] `docs/architecture.md` aligned with live deployed state.
 
 ## 6. Pending Manual / Submission Metadata Items
-- [ ] Attach team name, official hackathon submission portal URL, and GitHub repository URL (if/when you choose to push — nothing pushed here).
+- [x] Public GitHub repository URL (`https://github.com/shivashankarb2006/WarmthGrid-AI`) synchronized with latest local verified changes.
+- [ ] Attach team name, registration details, and published YouTube demo link (`< 3:00`, public/unlisted, verified incognito) in the official submission portal (`https://www.wemakedevs.org/hackathons/winter-hacks/submit`).
 - [ ] Capture and attach authenticated screenshots from your signed-in Admin and Donor sessions if required by the submission portal.
-- [ ] *(Optional post-hackathon)* Verify a sender identity in Amazon SES (`ap-south-1`) to enable outbound email notifications (currently `skipped_unconfigured`).
-- [ ] Rehearse the 5–7 minute sequence in [HACKATHON_DEMO.md](HACKATHON_DEMO.md).
+- [ ] *(Optional / post-hackathon)* Verify a personal Gmail or owned domain sender identity in Amazon SES (`ap-south-1`), submit SES production access, and evaluate enabling `OPTIONAL` Email MFA and Cognito `DeletionProtection`.
+- [ ] Rehearse and record the `< 3:00` script in [HACKATHON_DEMO.md](HACKATHON_DEMO.md).
 
 ## Disclosed Limitations
 - Deterministic rule-based allocation (not generative/predictive AI).
