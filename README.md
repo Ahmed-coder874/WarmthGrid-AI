@@ -188,7 +188,7 @@ No AI model is called at runtime inside WarmthGrid AI's application backend; Sma
 ## 14. Credits & Licences
 
 - Built by **Shivashankara B** ([shivashankarb2006](https://github.com/shivashankarb2006)) for **WeMakeDevs Winter Hacks 2026**.
-- **Demo video and presentation collaboration:** **Sheik Ahmed** — demo video production and presentation support.
+- **Demo video and presentation collaborator:** **Sheik Ahmed** ([Ahmed-coder874](https://github.com/Ahmed-coder874)) — demo video production and presentation support. Contact: [sheikahmedmuzammil@gmail.com](mailto:sheikahmedmuzammil@gmail.com).
 - Built with open-source libraries including React, TypeScript, Vite, Tailwind CSS, React Router, Lucide React, and AWS Amplify (each governed by its respective upstream license).
 - **Repository License:** No `LICENSE` file is currently included in this repository (default copyright / all rights reserved applies until the repository owner adds an explicit license such as MIT).
 
